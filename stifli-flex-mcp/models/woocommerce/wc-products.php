@@ -43,6 +43,35 @@ class StifliFlexMcp_WC_Products {
                     'required' => array(),
                 ),
             ),
+            'wc_get_product_meta' => array(
+                'name' => 'wc_get_product_meta',
+                'description' => 'Get one custom metadata key for an editable WooCommerce product. Secret-looking values are redacted; replies are limited to 16 KiB.',
+                'inputSchema' => array(
+                    'type' => 'object',
+                    'properties' => array(
+                        'product_id' => array('type' => 'integer'),
+                        'meta_key'   => array('type' => 'string'),
+                        'single'     => array('type' => 'boolean', 'description' => 'Return the first value only. Defaults to true.'),
+                    ),
+                    'required' => array('product_id', 'meta_key'),
+                ),
+            ),
+            'wc_update_product_meta' => array(
+                'name' => 'wc_update_product_meta',
+                'description' => 'Create or update one writable custom metadata key for a WooCommerce product, with rollback. Protected keys require WordPress metadata authorization; use product tools for price, stock and other WooCommerce fields. Multiple existing rows are refused.',
+                'inputSchema' => array(
+                    'type' => 'object',
+                    'properties' => array(
+                        'product_id' => array('type' => 'integer'),
+                        'meta_key'   => array('type' => 'string'),
+                        'meta_value' => array(
+                            'type' => array('string', 'number', 'integer', 'boolean', 'array', 'object', 'null'),
+                            'description' => 'JSON scalar, array, object, or null. PHP-serialized strings are rejected.',
+                        ),
+                    ),
+                    'required' => array('product_id', 'meta_key', 'meta_value'),
+                ),
+            ),
             'wc_create_product' => array(
                 'name' => 'wc_create_product',
                 'description' => 'Create a WooCommerce product (name, type, regular_price, description, short_description, categories, tags, images, stock_quantity, etc).',
@@ -498,6 +527,8 @@ class StifliFlexMcp_WC_Products {
     public static function getCapabilities() {
         return array(
             'wc_get_products' => 'edit_products',
+            'wc_get_product_meta' => 'edit_products',
+            'wc_update_product_meta' => 'edit_products',
             'wc_create_product' => 'edit_products',
             'wc_update_product' => 'edit_products',
             'wc_delete_product' => 'delete_products',
@@ -548,6 +579,63 @@ class StifliFlexMcp_WC_Products {
                 return in_array(strtolower(trim($value)), array('1', 'true', 'yes', 'on'), true);
             }
             return !empty($value);
+        };
+        $looksSerializedMetaString = function($value) {
+            if (!is_string($value)) {
+                return false;
+            }
+            $trimmed = trim($value);
+            if ('' === $trimmed) {
+                return false;
+            }
+            if (function_exists('is_serialized') && is_serialized($trimmed)) {
+                return true;
+            }
+            return (bool) preg_match('/^(?:a|O|C|s|i|d|b):\d+[:;]/s', $trimmed)
+                || 'N;' === $trimmed;
+        };
+        $normalizeMetaValue = function($value, &$errorMessage = null) use (&$normalizeMetaValue, $looksSerializedMetaString) {
+            if (is_string($value)) {
+                if ($looksSerializedMetaString($value)) {
+                    $errorMessage = 'Serialized PHP strings are not accepted for meta_value. Pass structured JSON instead.';
+                    return null;
+                }
+                return $value;
+            }
+            if (is_null($value) || is_bool($value) || is_int($value) || is_float($value)) {
+                return $value;
+            }
+            if (is_object($value)) {
+                $value = get_object_vars($value);
+            }
+            if (is_array($value)) {
+                $normalized = array();
+                foreach ($value as $key => $childValue) {
+                    $childError = null;
+                    $normalized[$key] = $normalizeMetaValue($childValue, $childError);
+                    if (null !== $childError) {
+                        $errorMessage = $childError;
+                        return null;
+                    }
+                }
+                return $normalized;
+            }
+            $errorMessage = 'meta_value must be a JSON scalar, array, object, or null.';
+            return null;
+        };
+        $metaValuesEqual = function($left, $right) {
+            $leftIsScalar = is_scalar($left) || is_null($left);
+            $rightIsScalar = is_scalar($right) || is_null($right);
+            if ($leftIsScalar && $rightIsScalar) {
+                return (string) $left === (string) $right;
+            }
+            return $left === $right;
+        };
+        $redactMetaValue = function($metaKey, $value) {
+            if (StifliFlexMcpUtils::keyLooksSensitive($metaKey)) {
+                return null === $value || '' === $value ? $value : '[REDACTED]';
+            }
+            return StifliFlexMcpUtils::redactSecrets($value, $metaKey);
         };
         $buildPaginationMeta = function($totalItems, $limit, $offset = 0, $paged = 1) {
             $limit = max(1, (int) $limit);
@@ -800,6 +888,114 @@ class StifliFlexMcp_WC_Products {
                     );
                 }
                 $addResultText($r, 'Found ' . count($result) . ' products: ' . wp_json_encode($payload, JSON_PRETTY_PRINT));
+                return true;
+
+            case 'wc_get_product_meta':
+                $product_id = intval($utils::getArrayValue($args, 'product_id', 0));
+                $meta_key = isset($args['meta_key']) && is_string($args['meta_key']) ? $args['meta_key'] : '';
+                if ($product_id <= 0 || '' === $meta_key) {
+                    $r['error'] = array('code' => -50001, 'message' => 'product_id and meta_key are required');
+                    return true;
+                }
+                if (!wc_get_product($product_id)) {
+                    $r['error'] = array('code' => -50002, 'message' => 'Product not found');
+                    return true;
+                }
+                if (!current_user_can('edit_post', $product_id)) {
+                    $r['error'] = array('code' => -50004, 'message' => 'Insufficient permissions for this product');
+                    return true;
+                }
+
+                $single = !array_key_exists('single', $args) || $isTruthy($args['single']);
+                $meta_exists = metadata_exists('post', $product_id, $meta_key);
+                $meta_value = get_post_meta($product_id, $meta_key, $single);
+                if ($meta_exists) {
+                    $meta_value = $redactMetaValue($meta_key, $meta_value);
+                }
+                $meta_payload = array(
+                    'product_id' => $product_id,
+                    'meta_key' => $meta_key,
+                    'exists' => $meta_exists,
+                    'single' => $single,
+                    'meta_value' => $meta_value,
+                );
+                if (strlen((string) wp_json_encode($meta_payload)) > 16384) {
+                    $r['error'] = array('code' => -50005, 'message' => 'Metadata exceeds the 16 KiB response limit. Inspect this key in WordPress instead.');
+                    return true;
+                }
+                $r['result'] = array(
+                    'content' => array(array('type' => 'text', 'text' => wp_json_encode($meta_payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))),
+                    'structuredContent' => $meta_payload,
+                );
+                return true;
+
+            case 'wc_update_product_meta':
+                $product_id = intval($utils::getArrayValue($args, 'product_id', 0));
+                $meta_key = isset($args['meta_key']) && is_string($args['meta_key']) ? $args['meta_key'] : '';
+                if ($product_id <= 0 || '' === $meta_key || !array_key_exists('meta_value', $args)) {
+                    $r['error'] = array('code' => -50001, 'message' => 'product_id, meta_key, and meta_value are required');
+                    return true;
+                }
+                if (!wc_get_product($product_id)) {
+                    $r['error'] = array('code' => -50002, 'message' => 'Product not found');
+                    return true;
+                }
+                if (!current_user_can('edit_post', $product_id) || !current_user_can('edit_post_meta', $product_id, $meta_key)) {
+                    $r['error'] = array('code' => -50004, 'message' => 'Insufficient permissions to update this product metadata key');
+                    return true;
+                }
+                if ($meta_key !== sanitize_text_field($meta_key) || strlen($meta_key) > 255 || false !== strpos($meta_key, '\\')) {
+                    $r['error'] = array('code' => -50001, 'message' => 'meta_key must be plain text, at most 255 bytes, without backslashes');
+                    return true;
+                }
+                if (count(get_post_meta($product_id, $meta_key, false)) > 1) {
+                    $r['error'] = array('code' => -50001, 'message' => 'This key contains multiple rows; a single-value update would overwrite them');
+                    return true;
+                }
+
+                $meta_error = null;
+                $meta_value = $normalizeMetaValue($args['meta_value'], $meta_error);
+                if (null !== $meta_error) {
+                    $r['error'] = array('code' => -50001, 'message' => $meta_error);
+                    return true;
+                }
+                if (strlen((string) wp_json_encode($meta_value)) > 16384) {
+                    $r['error'] = array('code' => -50005, 'message' => 'meta_value exceeds the 16 KiB limit');
+                    return true;
+                }
+
+                $existed = metadata_exists('post', $product_id, $meta_key);
+                $current_value = get_post_meta($product_id, $meta_key, true);
+                $changed = !$existed || !$metaValuesEqual($current_value, $meta_value);
+                if ($changed) {
+                    update_post_meta($product_id, $meta_key, wp_slash($meta_value));
+                    $stored_value = get_post_meta($product_id, $meta_key, true);
+                    if (!metadata_exists('post', $product_id, $meta_key) || !$metaValuesEqual($stored_value, $meta_value)) {
+                        $r['error'] = array('code' => -50003, 'message' => 'Product metadata could not be saved');
+                        return true;
+                    }
+                    clean_post_cache($product_id);
+                    if (function_exists('wc_delete_product_transients')) {
+                        wc_delete_product_transients($product_id);
+                    }
+                }
+
+                $stored_value = get_post_meta($product_id, $meta_key, true);
+                $stored_value = $redactMetaValue($meta_key, $stored_value);
+                $meta_payload = array(
+                    'success' => true,
+                    'changed' => $changed,
+                    'product_id' => $product_id,
+                    'meta_key' => $meta_key,
+                    'meta_value' => $stored_value,
+                );
+                if (!$changed) {
+                    $meta_payload['_skip_change_tracking'] = true;
+                }
+                $r['result'] = array(
+                    'content' => array(array('type' => 'text', 'text' => wp_json_encode($meta_payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))),
+                    'structuredContent' => $meta_payload,
+                );
                 return true;
                 
             case 'wc_create_product':

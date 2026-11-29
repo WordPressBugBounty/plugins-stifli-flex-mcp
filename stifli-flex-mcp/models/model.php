@@ -19,6 +19,48 @@ class StifliFlexMcpModel {
         self::$runtimeConnectionContext = array();
     }
 
+    /** Shared bounded, deterministic pagination and UTC modification filters. */
+    private function prepareContentListQuery(array $args, array $query) {
+        $query['posts_per_page'] = max(1, min(100, (int) ($args['limit'] ?? 10)));
+        $query['paged'] = max(1, (int) ($args['paged'] ?? 1));
+        if (!empty($args['offset']) && (int) $args['offset'] > 0) {
+            $query['offset'] = (int) $args['offset'];
+        } else {
+            unset($query['offset']);
+        }
+        $sort = isset($args['orderby']) && '' !== $args['orderby'] ? $args['orderby'] : 'date';
+        if ('id' === $sort) { $sort = 'ID'; }
+        $order = !empty($args['order']) ? strtoupper($args['order']) : 'DESC';
+        if (!in_array($sort, array('date', 'modified', 'title', 'ID', 'menu_order', 'author', 'name'), true) || !in_array($order, array('ASC', 'DESC'), true)) {
+            return new WP_Error('invalid_sort', 'Use orderby=date, modified, title, ID, menu_order, author or name, and order=ASC or DESC.');
+        }
+        $query['orderby'] = array($sort => $order, 'ID' => $order);
+        $query['order'] = $order;
+        $dates = array();
+        foreach (array('after', 'before') as $bound) {
+            $input = $args['modified_' . $bound] ?? '';
+            if ('' === $input || null === $input) { continue; }
+            $dateOnly = is_string($input) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $input);
+            if (!is_string($input) || (!$dateOnly && !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/D', $input))) {
+                return new WP_Error('invalid_date', 'modified_' . $bound . ' must be YYYY-MM-DD or an ISO 8601 timestamp with timezone.');
+            }
+            $date = DateTimeImmutable::createFromFormat($dateOnly ? '!Y-m-d' : '!Y-m-d\TH:i:sP', $input, new DateTimeZone('UTC'));
+            $errors = DateTimeImmutable::getLastErrors();
+            if (!$date || ($errors && ($errors['warning_count'] || $errors['error_count']))) {
+                return new WP_Error('invalid_date', 'modified_' . $bound . ' is not a valid calendar date.');
+            }
+            if ($dateOnly && 'before' === $bound) { $date = $date->setTime(23, 59, 59); }
+            $dates[$bound] = $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        }
+        if (isset($dates['after'], $dates['before']) && $dates['after'] > $dates['before']) {
+            return new WP_Error('invalid_date_range', 'modified_after must not be later than modified_before.');
+        }
+        if ($dates) {
+            $query['date_query'][] = array_merge(array('column' => 'post_modified_gmt', 'inclusive' => true), $dates);
+        }
+        return $query;
+    }
+
     private function maybeLoadFile( $relative_path, $class_name = '' ) {
         if ( $class_name && class_exists( $class_name ) ) {
             return true;
@@ -70,6 +112,9 @@ class StifliFlexMcpModel {
     }
 
     private function maybeLoadElementorIntegrationModule() {
+        if ( ! $this->isPluginIntegrationAddonEnabled() ) {
+            return false;
+        }
         if ( class_exists( 'StifliFlexMcp_Elementor' ) ) {
             return true;
         }
@@ -97,6 +142,9 @@ class StifliFlexMcpModel {
     }
 
     private function maybeLoadDiviIntegrationModule() {
+        if ( ! $this->isPluginIntegrationAddonEnabled() ) {
+            return false;
+        }
         if ( class_exists( 'StifliFlexMcp_Divi' ) ) {
             return true;
         }
@@ -104,6 +152,9 @@ class StifliFlexMcpModel {
     }
 
     private function maybeLoadContactForm7IntegrationModule() {
+        if ( ! $this->isPluginIntegrationAddonEnabled() ) {
+            return false;
+        }
         if ( class_exists( 'StifliFlexMcp_ContactForm7' ) ) {
             return true;
         }
@@ -116,6 +167,9 @@ class StifliFlexMcpModel {
     }
 
     private function maybeLoadGoogleSearchConsoleModule() {
+        if ( function_exists( 'stifli_flex_mcp_addon_enabled' ) && ! stifli_flex_mcp_addon_enabled( 'seo' ) ) {
+            return false;
+        }
         if ( class_exists( 'StifliFlexMcp_GoogleSearchConsole' ) ) {
             StifliFlexMcp_GoogleSearchConsole::init();
             return true;
@@ -174,6 +228,9 @@ class StifliFlexMcpModel {
     }
 
     private function isGoogleSearchConsoleRuntimeEnabled() {
+        if ( function_exists( 'stifli_flex_mcp_addon_enabled' ) && ! stifli_flex_mcp_addon_enabled( 'seo' ) ) {
+            return false;
+        }
         if ( function_exists( 'stifli_flex_mcp_is_gsc_enabled_for_runtime' ) ) {
             return stifli_flex_mcp_is_gsc_enabled_for_runtime();
         }
@@ -260,7 +317,7 @@ class StifliFlexMcpModel {
         // Escritura/mutación
         $WRITE = array(
             'wp_create_post','wp_update_post','wp_delete_post',
-            'wp_publish_and_promote','wp_create_preview_link',
+            'wp_publish_and_promote','wp_create_preview_link','wp_revoke_preview_links',
             'wp_set_featured_image',
             'wp_tec_save_event','wp_tec_save_entity','wp_tec_trash_event',
             'wp_create_comment','wp_update_comment','wp_delete_comment',
@@ -302,7 +359,7 @@ class StifliFlexMcpModel {
             'wp_update_user_meta','wp_delete_user_meta',
             'wp_restore_post_revision',
             // WooCommerce write operations
-            'wc_create_product','wc_update_product','wc_delete_product','wc_batch_update_products',
+            'wc_create_product','wc_update_product','wc_update_product_meta','wc_delete_product','wc_batch_update_products',
             'wc_bulk_assign_product_categories','wc_bulk_delete_products',
             'wc_create_product_variation','wc_update_product_variation','wc_delete_product_variation','wc_batch_update_variations',
             'wc_create_product_attribute','wc_set_product_attributes',
@@ -373,6 +430,7 @@ class StifliFlexMcpModel {
             'wp_get_site_health',   // diagnostic report, including external connectivity probes
             'wp_get_term_meta',     // may include private/encoded data
             // WooCommerce sensitive reads (wc_get_customers removed for WordPress.org compliance)
+            'wc_get_product_meta', // custom product metadata may contain private integration data
             'wc_get_orders',        // order data privacy
             'wc_get_order',         // full order includes customer addresses and payment method
             'wc_get_order_notes',   // order notes may contain sensitive info
@@ -607,6 +665,11 @@ class StifliFlexMcpModel {
         return array_values($filtered_tools);
     }
 
+    /** Apply the same persisted switches, profiles and addon rules as discovery. */
+    public function isToolAvailableForRuntime( $tool ) {
+        return is_string( $tool ) && in_array( $tool, array_column( $this->getToolsList(), 'name' ), true );
+    }
+
     /**
      * Definición completa de tools usadas en dispatch (sin duplicados).
      */
@@ -663,7 +726,7 @@ class StifliFlexMcpModel {
                 // Posts (lectura)
                 'wp_get_posts' => array(
                     'name' => 'wp_get_posts',
-                    'description' => 'List posts with filters. Optional enrichments: author, featured media, taxonomies, and pagination metadata.',
+                    'description' => 'List up to 100 posts with publication and last-modified filters. Use modified_after with orderby=modified for incremental audits. Optional author, media, taxonomies and pagination metadata.',
                     'inputSchema' => array(
                         'type' => 'object',
                         'properties' => array(
@@ -675,6 +738,10 @@ class StifliFlexMcpModel {
                             'paged'       => array('type' => 'integer'),
                             'after'       => array('type' => 'string'),
                             'before'      => array('type' => 'string'),
+                            'modified_after' => array('type' => 'string', 'description' => 'Inclusive UTC date (YYYY-MM-DD) or ISO 8601 timestamp with timezone. Empty means no filter.'),
+                            'modified_before' => array('type' => 'string', 'description' => 'Inclusive UTC date or ISO 8601 timestamp with timezone.'),
+                            'orderby' => array('type' => 'string', 'description' => 'date (default), modified, title, ID, menu_order, author or name.'),
+                            'order' => array('type' => 'string', 'description' => 'ASC or DESC (default).'),
                             'include_author' => array('type' => 'boolean'),
                             'include_featured_media' => array('type' => 'boolean'),
                             'include_taxonomies' => array('type' => 'boolean'),
@@ -800,6 +867,15 @@ class StifliFlexMcpModel {
                             'post_id' => array('type' => 'integer'),
                             'ttl_minutes' => array('type' => 'integer', 'description' => 'Lifetime from 5 minutes to 7 days. Default 60.'),
                         ),
+                        'required' => array('post_id'),
+                    ),
+                ),
+                'wp_revoke_preview_links' => array(
+                    'name' => 'wp_revoke_preview_links',
+                    'description' => 'Immediately revoke all previously issued shareable preview links for an editable post. This security action is not reversible; new links can be created afterwards.',
+                    'inputSchema' => array(
+                        'type' => 'object',
+                        'properties' => array('post_id' => array('type' => 'integer')),
                         'required' => array('post_id'),
                     ),
                 ),
@@ -1757,7 +1833,7 @@ class StifliFlexMcpModel {
                 // Pages
                 'wp_get_pages' => array(
                     'name' => 'wp_get_pages',
-                    'description' => 'List pages with filters (post_status, search, limit, offset, orderby, order).',
+                    'description' => 'List up to 100 pages, including child pages. Supports stable sorting, incremental last-modified filters and optional pagination totals. Default order remains date descending.',
                     'inputSchema' => array(
                         'type' => 'object',
                         'properties' => array(
@@ -1767,6 +1843,10 @@ class StifliFlexMcpModel {
                             'offset'      => array('type' => 'integer'),
                             'orderby'     => array('type' => 'string'),
                             'order'       => array('type' => 'string'),
+                            'paged' => array('type' => 'integer'),
+                            'modified_after' => array('type' => 'string', 'description' => 'Inclusive UTC date (YYYY-MM-DD) or ISO 8601 timestamp with timezone. Empty means no filter.'),
+                            'modified_before' => array('type' => 'string', 'description' => 'Inclusive UTC date or ISO 8601 timestamp with timezone.'),
+                            'include_pagination' => array('type' => 'boolean', 'description' => 'Include totals and has_more; false preserves the legacy text list.'),
                         ),
                         'required' => array(),
                     ),
@@ -2203,6 +2283,7 @@ class StifliFlexMcpModel {
                         'type' => 'object',
                         'properties' => array(
                             'id' => array('type' => 'integer', 'description' => 'Changelog entry ID to rollback.'),
+                            'force' => array('type' => 'boolean', 'description' => 'Default false. Only set true after reviewing a state conflict and explicitly authorizing overwrite of later metadata, option or CSS edits.'),
                         ),
                         'required' => array('id'),
                     ),
@@ -2214,6 +2295,7 @@ class StifliFlexMcpModel {
                         'type' => 'object',
                         'properties' => array(
                             'id' => array('type' => 'integer', 'description' => 'Changelog entry ID to redo.'),
+                            'force' => array('type' => 'boolean', 'description' => 'Default false. Only set true after reviewing a state conflict and explicitly authorizing overwrite of later metadata, option or CSS edits.'),
                         ),
                         'required' => array('id'),
                     ),
@@ -2297,6 +2379,12 @@ class StifliFlexMcpModel {
         }
         
         // Add WordPress Abilities (WordPress 6.9+)
+        // A reused model must not retain an ability disabled since its last call.
+        foreach ( $this->tools as $cached_name => $cached_tool ) {
+            if ( ! empty( $cached_tool['_is_ability'] ) ) {
+                unset( $this->tools[ $cached_name ] );
+            }
+        }
         $abilities = $this->getImportedAbilities();
         if (!empty($abilities)) {
             foreach ($abilities as $tool) {
@@ -2311,6 +2399,9 @@ class StifliFlexMcpModel {
     }
 
     private function maybeLoadTecIntegrationModule() {
+        if ( ! $this->isPluginIntegrationAddonEnabled() ) {
+            return false;
+        }
         if ( class_exists( 'StifliFlexMcp_TheEventsCalendar' ) ) {
             return true;
         }
@@ -2359,6 +2450,10 @@ class StifliFlexMcpModel {
         }
 
         return false;
+    }
+
+    private function isPluginIntegrationAddonEnabled() {
+        return ! function_exists( 'stifli_flex_mcp_addon_enabled' ) || stifli_flex_mcp_addon_enabled( 'plugin_integrations' );
     }
 
     private function isTecIntegrationEnabled() {
@@ -2670,6 +2765,7 @@ class StifliFlexMcpModel {
             'mcp_get_changelog' => 'manage_options',
             'mcp_get_change_detail' => 'manage_options',
             'mcp_rollback_change' => 'manage_options',
+            'wp_revoke_preview_links' => 'edit_posts',
             'mcp_redo_change' => 'manage_options',
             'mcp_rollback_session' => 'manage_options',
             // Rank Math
@@ -2750,6 +2846,13 @@ class StifliFlexMcpModel {
 
     public function dispatchTool($tool, $args, $id = null) {
         $tool = is_string( $tool ) ? $tool : ( is_scalar( $tool ) ? (string) $tool : '' );
+        if ( ! $this->isToolAvailableForRuntime( $tool ) ) {
+            return array(
+                'jsonrpc' => '2.0',
+                'id' => $id,
+                'error' => array( 'code' => -32601, 'message' => 'Tool is disabled or unavailable for this connection.' ),
+            );
+        }
         if ( in_array( $tool, array( 'wp_upload_media', 'wp_upload_image' ), true ) && is_array( $args ) ) {
             $args = StifliFlexMcp_Upload_Media::normalizeArguments( $args );
         }
@@ -3370,17 +3473,12 @@ class StifliFlexMcpModel {
 
         // Helper closure to record a tracked change before any early return
         $recordChangeIfNeeded = function() use ( $tool, $args, &$changeSnapshot, &$r ) {
+            if ( isset( $r['result']['structuredContent']['_skip_change_tracking'] ) ) {
+                unset( $r['result']['structuredContent']['_skip_change_tracking'] );
+                $r['result']['content'] = array( array( 'type' => 'text', 'text' => wp_json_encode( $r['result']['structuredContent'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) ) );
+                return;
+            }
             if ( null !== $changeSnapshot && ! isset( $r['error'] ) && class_exists( 'StifliFlexMcp_ChangeTracker' ) ) {
-                if ( isset( $r['result']['structuredContent']['_skip_change_tracking'] ) ) {
-                    unset( $r['result']['structuredContent']['_skip_change_tracking'] );
-                    $r['result']['content'] = array(
-                        array(
-                            'type' => 'text',
-                            'text' => wp_json_encode( $r['result']['structuredContent'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ),
-                        ),
-                    );
-                    return;
-                }
                 try {
                     $tracker = StifliFlexMcp_ChangeTracker::getInstance();
                     $change_id = $tracker->recordChange( $tool, is_array( $args ) ? $args : array(), $changeSnapshot, $r );
@@ -3598,7 +3696,7 @@ class StifliFlexMcpModel {
                 $addResultText($r, 'Ping successful: ' . wp_json_encode($pingData, JSON_PRETTY_PRINT));
                 break;
             case 'wp_get_posts':
-                $postsLimit = max(1, intval($utils::getArrayValue($args, 'limit', 10, 1)));
+                $postsLimit = max(1, min(100, intval($utils::getArrayValue($args, 'limit', 10, 1))));
                 $postsPaged = max(1, intval($utils::getArrayValue($args, 'paged', 1, 1)));
                 $hasPostsOffset = array_key_exists('offset', $args);
                 $postsOffset = $hasPostsOffset ? max(0, intval($args['offset'])) : null;
@@ -3634,6 +3732,11 @@ class StifliFlexMcpModel {
                 if ($date) {
                     $q['date_query'] = array($date);
                 }
+                $q = $this->prepareContentListQuery($args, $q);
+                if (is_wp_error($q)) {
+                    $r['error'] = array('code' => -42602, 'message' => $q->get_error_message());
+                    break;
+                }
                 $postQuery = new WP_Query($q);
                 $rows = array();
                 foreach ($postQuery->posts as $p) {
@@ -3647,6 +3750,9 @@ class StifliFlexMcpModel {
                         'post_status' => $p->post_status,
                         'post_excerpt' => $postExcerpt($p),
                         'permalink' => get_permalink($p),
+                        'post_date' => $p->post_date,
+                        'post_modified' => $p->post_modified,
+                        'post_modified_gmt' => $p->post_modified_gmt,
                     );
                     if ($includePostAuthor) {
                         $row['author'] = $buildPostAuthor($p);
@@ -4261,6 +4367,16 @@ class StifliFlexMcpModel {
                     'structuredContent' => $promote_payload,
                 );
                 break;
+            case 'wp_revoke_preview_links':
+                $this->maybeLoadFile('class-preview-links.php', 'StifliFlexMcp_Preview_Links');
+                $revoked = StifliFlexMcp_Preview_Links::revoke($utils::getArrayValue($args, 'post_id', 0));
+                if (is_wp_error($revoked)) {
+                    $r['error'] = array('code' => $revoked->get_error_code(), 'message' => $revoked->get_error_message());
+                    break;
+                }
+                $r['result']['structuredContent'] = $revoked;
+                $addResultText($r, wp_json_encode($revoked));
+                break;
             case 'wp_create_preview_link':
                 $preview_post_id = intval($utils::getArrayValue($args, 'post_id', 0));
                 if (!$preview_post_id || !current_user_can('edit_post', $preview_post_id)) {
@@ -4379,22 +4495,26 @@ class StifliFlexMcpModel {
             
             // Pages (son posts con post_type='page')
             case 'wp_get_pages':
+                $includePagesPagination = $isTruthy($utils::getArrayValue($args, 'include_pagination', false));
                 $pargs = array(
                     'post_type' => 'page',
-                    'post_status' => $utils::getArrayValue($args, 'post_status', 'publish'),
-                    'numberposts' => max(1, $utils::getArrayValue($args, 'limit', 10, 1)),
+                    'post_status' => sanitize_key($utils::getArrayValue($args, 'post_status', 'publish')),
                     'perm' => 'readable',
-                    'orderby' => $utils::getArrayValue($args, 'orderby', 'date'),
-                    'order' => $utils::getArrayValue($args, 'order', 'DESC'),
+                    'no_found_rows' => !$includePagesPagination,
+                    'ignore_sticky_posts' => true,
+                    'suppress_filters' => false,
                 );
                 if (isset($args['search'])) {
                     $pargs['s'] = sanitize_text_field($args['search']);
                 }
-                if (isset($args['offset'])) {
-                    $pargs['offset'] = max(0, intval($args['offset']));
+                $pargs = $this->prepareContentListQuery($args, $pargs);
+                if (is_wp_error($pargs)) {
+                    $r['error'] = array('code' => -42602, 'message' => $pargs->get_error_message());
+                    break;
                 }
+                $pageQuery = new WP_Query($pargs);
                 $list = array();
-                foreach (get_posts($pargs) as $p) {
+                foreach ($pageQuery->posts as $p) {
                     if (!$canReadPost($p)) {
                         continue;
                     }
@@ -4404,11 +4524,19 @@ class StifliFlexMcpModel {
                         'post_status' => $p->post_status,
                         'post_date' => $p->post_date,
                         'post_modified' => $p->post_modified,
+                        'post_modified_gmt' => $p->post_modified_gmt,
                         'post_author' => $p->post_author,
                         'post_parent' => $p->post_parent,
                         'menu_order' => $p->menu_order,
                     );
                 }
+                $pagePayload = array('items' => $list);
+                if ($includePagesPagination) {
+                    $pageOffset = isset($pargs['offset']) ? $pargs['offset'] : (($pargs['paged'] - 1) * $pargs['posts_per_page']);
+                    $pagePayload['pagination'] = $buildPaginationMeta((int) $pageQuery->found_posts, $pargs['posts_per_page'], $pageOffset, $pargs['paged']);
+                    $list = $pagePayload;
+                }
+                $r['result']['structuredContent'] = $pagePayload;
                 $addResultText($r, wp_json_encode($list, JSON_PRETTY_PRINT));
                 break;
             case 'wp_create_page':
@@ -8807,11 +8935,11 @@ class StifliFlexMcpModel {
                     $r['error'] = array( 'code' => -32602, 'message' => 'Missing required parameter: id' );
                     break;
                 }
-                $cl_res = StifliFlexMcp_ChangeTracker::getInstance()->rollback( $cl_id );
+                $cl_res = StifliFlexMcp_ChangeTracker::getInstance()->rollback( $cl_id, true === ($args['force'] ?? false) );
                 if ( $cl_res['success'] ) {
                     $addResultText( $r, 'Rollback successful: ' . $cl_res['message'] );
                 } else {
-                    $r['error'] = array( 'code' => -32603, 'message' => $cl_res['message'] );
+                    $r['error'] = array( 'code' => -32603, 'message' => $cl_res['message'], 'data' => array('reason' => $cl_res['code'] ?? 'rollback_failed') );
                 }
                 break;
 
@@ -8821,11 +8949,11 @@ class StifliFlexMcpModel {
                     $r['error'] = array( 'code' => -32602, 'message' => 'Missing required parameter: id' );
                     break;
                 }
-                $cl_res = StifliFlexMcp_ChangeTracker::getInstance()->redo( $cl_id );
+                $cl_res = StifliFlexMcp_ChangeTracker::getInstance()->redo( $cl_id, true === ($args['force'] ?? false) );
                 if ( $cl_res['success'] ) {
                     $addResultText( $r, 'Redo successful: ' . $cl_res['message'] );
                 } else {
-                    $r['error'] = array( 'code' => -32603, 'message' => $cl_res['message'] );
+                    $r['error'] = array( 'code' => -32603, 'message' => $cl_res['message'], 'data' => array('reason' => $cl_res['code'] ?? 'redo_failed') );
                 }
                 break;
 

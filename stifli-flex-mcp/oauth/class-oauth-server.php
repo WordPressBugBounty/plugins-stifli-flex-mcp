@@ -272,7 +272,11 @@ class StifliFlexMcp_OAuth_Server {
 		$storage = StifliFlexMcp_OAuth_Storage::get_instance();
 		$client  = $storage->get_client( $client_id );
 		if ( ! $client ) {
-			$this->show_authorize_error( 'Unknown client_id. This connector may still be using an OAuth client registration that was deleted. Remove and recreate the connector in your MCP client so it can register again.' );
+			if ( 0 === strpos( $client_id, 'https://' ) ) {
+				$this->show_authorize_error( 'Unable to validate the OAuth client metadata document. Check the Flex MCP debug log for the OAuth CIMD stage and retry after resolving the reported fetch, metadata, or database error.' );
+			} else {
+				$this->show_authorize_error( 'Unknown client_id. This connector may still be using an OAuth client registration that was deleted. Remove and recreate the connector in your MCP client so it can register again.' );
+			}
 			return;
 		}
 
@@ -594,6 +598,7 @@ class StifliFlexMcp_OAuth_Server {
 	 */
 	public function handle_register( $request ) {
 		$this->log_rest_request( 'POST /oauth/register', $request );
+		$is_self_check = '1' === (string) $request->get_header( 'x-stifli-flex-mcp-self-check' );
 		$rate = StifliFlexMcpUtils::checkRateLimit( 'oauth-register:' . StifliFlexMcpUtils::getClientIp(), 10 );
 		if ( is_wp_error( $rate ) ) {
 			return $rate;
@@ -621,6 +626,9 @@ class StifliFlexMcp_OAuth_Server {
 			$err_code = $result->get_error_code();
 			// Database failures are server errors, not client errors.
 			$status   = ( 'server_error_db' === $err_code || 'server_error' === $err_code ) ? 500 : 400;
+			if ( ! $is_self_check && function_exists( 'stifli_flex_mcp_log' ) ) {
+				stifli_flex_mcp_log( sprintf( 'OAuth DCR: registration failed error=%s status=%d', sanitize_key( $err_code ), $status ) );
+			}
 			return $this->with_no_cache_headers( new WP_REST_Response(
 				array( 'error' => $err_code, 'error_description' => $result->get_error_message() ),
 				$status
@@ -629,6 +637,9 @@ class StifliFlexMcp_OAuth_Server {
 
 		$response = new WP_REST_Response( $result, 201 );
 		$storage->mark_new_client_for_review( $result['client_id'] );
+		if ( function_exists( 'stifli_flex_mcp_log' ) ) {
+			stifli_flex_mcp_log( sprintf( 'OAuth DCR: client registered client_hash=%s', substr( hash( 'sha256', $result['client_id'] ), 0, 16 ) ) );
+		}
 		return $this->with_no_cache_headers( $response );
 	}
 

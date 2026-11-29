@@ -530,7 +530,7 @@ class StifliFlexMcp {
 				$result['resultType'] = 'complete';
 			}
 			$result['_meta']['io.modelcontextprotocol/serverInfo'] = $this->getServerInfo( '2026-07-28' );
-			if ( in_array( $method, array( 'server/discover', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/read' ), true ) && 'complete' === $result['resultType'] ) {
+		if ( in_array( $method, array( 'server/discover', 'tools/list', 'prompts/list', 'prompts/get', 'resources/list', 'resources/templates/list', 'resources/read' ), true ) && 'complete' === $result['resultType'] ) {
 				$result['ttlMs'] = 0;
 				$result['cacheScope'] = 'private';
 			}
@@ -656,6 +656,9 @@ class StifliFlexMcp {
 					break;
 				case 'prompts/list':
 					$reply = array( 'result' => array( 'prompts' => $this->getPromptsList() ) );
+					break;
+				case 'prompts/get':
+					$reply = $this->handlePromptsGetMethod( $id, $params );
 					break;
 				default:
 					$reply = $this->rpcError( $id, -32601, 'Method not found: ' . $method );
@@ -1269,6 +1272,11 @@ class StifliFlexMcp {
 			$arguments = isset($params['args']) && is_array($params['args']) ? $params['args'] : array();
 		}
 
+		// Reject disabled tools before either synchronous dispatch or task scheduling.
+		if ( ! is_string( $tool ) || ! in_array( $tool, array_column( $this->getToolsList(), 'name' ), true ) ) {
+			return $this->rpcError( $id, -32601, 'Tool is disabled or unavailable for this connection.' );
+		}
+
 		$isTaskAugmented = isset($params['task']) && is_array($params['task']);
 		$tool_connection_context = $this->buildToolConnectionContext( $tool, $id, $arguments, $isTaskAugmented );
 		if ( class_exists( 'StifliFlexMcpModel' ) && method_exists( 'StifliFlexMcpModel', 'setRuntimeConnectionContext' ) ) {
@@ -1566,8 +1574,11 @@ class StifliFlexMcp {
 					$reply = array(
 						'jsonrpc' => '2.0',
 						'id' => $id,
-						'result' => array('prompts' => array()),
+						'result' => array('prompts' => $this->getPromptsList()),
 					);
+					break;
+				case 'prompts/get':
+					$reply = $this->handlePromptsGetMethod( $id, StifliFlexMcpUtils::getArrayValue( $data, 'params', array() ) );
 					break;
 				default:
 					if (is_null($id) && strpos($method, 'notifications/') === 0) {
@@ -1774,6 +1785,9 @@ class StifliFlexMcp {
 						'id' => $id,
 						'result' => array('prompts' => $this->getPromptsList()),
 					);
+					break;
+				case 'prompts/get':
+					$reply = $this->handlePromptsGetMethod( $id, StifliFlexMcpUtils::getArrayValue( $data, 'params', array() ) );
 					break;
 				case 'tools/call':
 					$params = StifliFlexMcpUtils::getArrayValue($data, 'params', array(), 2);
@@ -2059,7 +2073,20 @@ class StifliFlexMcp {
 	}
 
 	private function getPromptsList() {
-		return array();
+		require_once __DIR__ . '/models/class-task-prompts.php';
+		return StifliFlexMcp_Task_Prompts::listing();
+	}
+
+	private function handlePromptsGetMethod( $id, $params ) {
+		require_once __DIR__ . '/models/class-task-prompts.php';
+		$result = StifliFlexMcp_Task_Prompts::get(
+			StifliFlexMcpUtils::getArrayValue( $params, 'name', '' ),
+			StifliFlexMcpUtils::getArrayValue( $params, 'arguments', array() )
+		);
+		if ( is_wp_error( $result ) ) {
+			return $this->rpcError( $id, -32602, $result->get_error_message() );
+		}
+		return array( 'jsonrpc' => '2.0', 'id' => $id, 'result' => $result );
 	}
 
 	private function executeTool( $tool, $args, $id ) {
@@ -7363,7 +7390,10 @@ class StifliFlexMcp {
 
 			<!-- SECTION: Built-in Tools -->
 			<h2 id="builtin-tools">🔧 <?php esc_html_e('Built-in Tools', 'stifli-flex-mcp'); ?></h2>
-			<p><?php echo esc_html( sprintf( __( 'This site currently exposes %d enabled tools. Availability changes with profiles, tool settings, and active integrations.', 'stifli-flex-mcp' ), $enabled_tool_count ) ); ?></p>
+			<p><?php
+				/* translators: %d: Number of tools currently enabled on this site. */
+				echo esc_html( sprintf( __( 'This site currently exposes %d enabled tools. Availability changes with profiles, tool settings, and active integrations.', 'stifli-flex-mcp' ), $enabled_tool_count ) );
+			?></p>
 			<table>
 				<tr><th><?php esc_html_e('Category', 'stifli-flex-mcp'); ?></th><th><?php esc_html_e('Examples', 'stifli-flex-mcp'); ?></th></tr>
 				<tr><td><strong>Posts & Pages</strong></td><td>wp_get_posts, wp_create_post, wp_update_post, wp_delete_post</td></tr>

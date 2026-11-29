@@ -4,8 +4,8 @@ Contributors: estebandezafra
 Donate link: https://github.com/estebanstifli/stifli-flex-mcp
 Tags:  mcp, abilities, chatgpt, claude, gemini
 Requires at least: 5.9
-Tested up to: 7.1
-Stable tag: 3.6.1
+Tested up to: 7.2
+Stable tag: 3.6.10
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -283,10 +283,11 @@ When using the MCP server with external AI clients (ChatGPT, Claude Desktop, Lib
 When you call `wp_upload_media` with a URL or conversation file, or `wp_upload_image` with a conversation file, WordPress downloads it from the supplied HTTPS address and up to three validated redirects. Those hosts receive your server's download request, including any signed parameters in the URL, but no WordPress cookies or OAuth tokens. The file is saved in your Media Library and may become publicly accessible. Base64 uploads do not require an external download.
 
 == Changelog ==
-= 3.6.1 =
-* MCP: Added standard read-only, destructive, idempotent and open-world annotations to discovered tools, with reviewed classifications for built-in tools and integrations. WordPress Abilities use their declared metadata; unknown or invalid classifications default conservatively. Authorization and capability checks are unchanged.
-* Media: `wp_upload_image` now accepts ChatGPT conversation image attachments directly through `openai/fileParams`, while preserving the existing base64 input.
-* Media: Added `wp_upload_media` for ChatGPT attachments, HTTPS URLs and base64, with WordPress MIME validation, bounded image resizing/conversion/compression, structured results and rollback support. New installations and upgrades do not enable this tool automatically.
+= 3.6.10 =
+* Compatibility: Page queries now respect WordPress query filters, including third-party visibility rules, with real database regression coverage.
+* Fix: Imported Ability metadata no longer initializes the native registry before WordPress init.
+* Maintenance: Added missing translator context and documented JSON-only exception handling and prepared database writes for Plugin Check.
+* Includes the 3.6.9 execution safeguards, optional add-on isolation and WordPress 7.2 RC3 integration tests.
 
 = 3.6.0 =
 * Identity: Recent MCP versions include the configured site URL, description and a domain/path display title without renaming the server or tools; older identity formats are preserved.

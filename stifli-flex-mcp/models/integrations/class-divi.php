@@ -342,6 +342,7 @@ class StifliFlexMcp_Divi {
 			'page_template' => get_page_template_slug( $source->ID ),
 		), true );
 		if ( is_wp_error( $new_id ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
 			throw new Exception( $new_id->get_error_message() );
 		}
 
@@ -364,6 +365,7 @@ class StifliFlexMcp_Divi {
 		$new_url = StifliFlexMcpUtils::prepareStrictWriteUrl( self::array_value( $args, 'new_url', '' ), 'new_url' );
 		if ( is_wp_error( $old_url ) || is_wp_error( $new_url ) ) {
 			$error = is_wp_error( $old_url ) ? $old_url : $new_url;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
 			throw new Exception( $error->get_error_message() );
 		}
 		$dry_run = self::is_truthy( self::array_value( $args, 'dry_run', false ) );
@@ -388,12 +390,14 @@ class StifliFlexMcp_Divi {
 		}
 		$count = $content_count + $meta_count;
 		if ( $has_expected_count && $count !== $expected_count ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Numeric counts in an exception returned as JSON by dispatch.
 			throw new Exception( 'Expected ' . $expected_count . ' image replacements but found ' . $count . '; no changes were saved.' );
 		}
 		if ( ! $dry_run && $count > 0 ) {
 			if ( $content_count > 0 ) {
 				$result = wp_update_post( array( 'ID' => $post->ID, 'post_content' => wp_slash( $updated ) ), true );
 				if ( is_wp_error( $result ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
 					throw new Exception( $result->get_error_message() );
 				}
 			}
@@ -428,6 +432,7 @@ class StifliFlexMcp_Divi {
 
 		$result = wp_update_post( array( 'ID' => $post->ID, 'post_content' => wp_slash( $layout->post_content ) ), true );
 		if ( is_wp_error( $result ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
 			throw new Exception( $result->get_error_message() );
 		}
 		update_post_meta( $post->ID, '_et_pb_use_builder', 'on' );
@@ -496,6 +501,7 @@ class StifliFlexMcp_Divi {
 		if ( ! $dry_run && $count > 0 ) {
 			$result = wp_update_post( array( 'ID' => $post->ID, 'post_content' => wp_slash( $updated ) ), true );
 			if ( is_wp_error( $result ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
 				throw new Exception( $result->get_error_message() );
 			}
 			clean_post_cache( $post->ID );
@@ -575,6 +581,7 @@ class StifliFlexMcp_Divi {
 	private static function require_editable_post( $args, $key ) {
 		$post_id = absint( self::array_value( $args, $key, 0 ) );
 		if ( $post_id <= 0 ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Parameter name in an exception returned as JSON by dispatch.
 			throw new Exception( $key . ' is required.' );
 		}
 		$post = get_post( $post_id );

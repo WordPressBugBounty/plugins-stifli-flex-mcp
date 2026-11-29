@@ -251,11 +251,51 @@ class StifliFlexMcp_OAuth_Storage {
 		}
 	}
 
+	/**
+	 * Select a token endpoint authentication method supported by both sides.
+	 *
+	 * ChatGPT currently publishes a plural list containing "none" and a legacy
+	 * singular preference of "private_key_jwt". Flex MCP supports the public
+	 * PKCE flow, so the plural list must take precedence when it is present.
+	 *
+	 * @param array $document CIMD metadata document.
+	 * @return string|null Selected method, or null when no compatible method exists.
+	 */
+	public static function select_cimd_token_endpoint_auth_method( $document ) {
+		if ( ! is_array( $document ) ) {
+			return null;
+		}
+
+		if ( array_key_exists( 'token_endpoint_auth_methods_supported', $document ) ) {
+			$methods = $document['token_endpoint_auth_methods_supported'];
+			if ( ! is_array( $methods ) || empty( $methods ) ) {
+				return null;
+			}
+
+			$normalized = array();
+			foreach ( $methods as $method ) {
+				if ( ! is_string( $method ) || '' === trim( $method ) ) {
+					return null;
+				}
+				$normalized[] = strtolower( trim( $method ) );
+			}
+
+			return in_array( 'none', $normalized, true ) ? 'none' : null;
+		}
+
+		$legacy_method = self::value( $document, 'token_endpoint_auth_method', 'none' );
+		if ( ! is_string( $legacy_method ) ) {
+			return null;
+		}
+
+		return 'none' === strtolower( trim( $legacy_method ) ) ? 'none' : null;
+	}
+
 	public static function validate_cimd_document( $client_id, $document ) {
 		if ( ! is_array( $document ) || self::value( $document, 'client_id' ) !== $client_id
 			|| ! is_string( self::value( $document, 'client_name' ) ) || '' === trim( $document['client_name'] )
 			|| ! is_array( self::value( $document, 'redirect_uris' ) ) || empty( $document['redirect_uris'] )
-			|| count( $document['redirect_uris'] ) > 20 || 'none' !== self::value( $document, 'token_endpoint_auth_method', 'none' ) ) {
+			|| count( $document['redirect_uris'] ) > 20 || null === self::select_cimd_token_endpoint_auth_method( $document ) ) {
 			return false;
 		}
 		foreach ( $document['redirect_uris'] as $redirect ) {
@@ -277,12 +317,30 @@ class StifliFlexMcp_OAuth_Storage {
 		return StifliFlexMcpUtils::getArrayValue( $values, $key, $default );
 	}
 
+	private function log_cimd_event( $stage, $client_id, $detail = '' ) {
+		if ( ! function_exists( 'stifli_flex_mcp_log' ) ) {
+			return;
+		}
+		$host = is_string( $client_id ) ? wp_parse_url( $client_id, PHP_URL_HOST ) : '';
+		$message = sprintf(
+			'OAuth CIMD: stage=%s client_host=%s client_hash=%s',
+			sanitize_key( (string) $stage ),
+			sanitize_text_field( is_string( $host ) ? $host : '' ),
+			substr( hash( 'sha256', (string) $client_id ), 0, 16 )
+		);
+		if ( '' !== $detail ) {
+			$message .= ' detail=' . sanitize_text_field( $detail );
+		}
+		stifli_flex_mcp_log( $message );
+	}
+
 	private function get_cimd_client( $client_id ) {
 		global $wpdb;
 		$parts = wp_parse_url( $client_id );
 		if ( strlen( $client_id ) > 2048 || ! is_array( $parts ) || 'https' !== self::value( $parts, 'scheme' )
 			|| empty( $parts['host'] ) || empty( $parts['path'] ) || '/' === $parts['path'] || isset( $parts['fragment'] ) || isset( $parts['user'] )
 			|| ( isset( $parts['port'] ) && 443 !== $parts['port'] ) || ! wp_http_validate_url( $client_id ) ) {
+			$this->log_cimd_event( 'invalid_client_id', $client_id );
 			return null;
 		}
 		$storage_id = self::client_storage_id( $client_id );
@@ -290,14 +348,22 @@ class StifliFlexMcp_OAuth_Storage {
 		$document = get_transient( $cache_key );
 		if ( ! is_array( $document ) ) {
 			if ( is_wp_error( StifliFlexMcpUtils::checkRateLimit( 'cimd:' . StifliFlexMcpUtils::getClientIp(), 10 ) ) ) {
+				$this->log_cimd_event( 'rate_limited', $client_id );
 				return null;
 			}
 			$response = wp_safe_remote_get( $client_id, array( 'timeout' => 5, 'redirection' => 0, 'limit_response_size' => 65536, 'headers' => array( 'Accept' => 'application/json' ), 'cookies' => array() ) );
-			if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+			if ( is_wp_error( $response ) ) {
+				$this->log_cimd_event( 'fetch_error', $client_id, $response->get_error_code() );
+				return null;
+			}
+			$response_code = (int) wp_remote_retrieve_response_code( $response );
+			if ( 200 !== $response_code ) {
+				$this->log_cimd_event( 'http_error', $client_id, 'status_' . $response_code );
 				return null;
 			}
 			$document = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( ! self::validate_cimd_document( $client_id, $document ) ) {
+				$this->log_cimd_event( 'invalid_metadata', $client_id );
 				return null;
 			}
 			$cache_control = (string) wp_remote_retrieve_header( $response, 'cache-control' );
@@ -307,10 +373,12 @@ class StifliFlexMcp_OAuth_Storage {
 			}
 		}
 		if ( ! self::validate_cimd_document( $client_id, $document ) ) {
+			$this->log_cimd_event( 'invalid_cached_metadata', $client_id );
 			return null;
 		}
+		$auth_method = self::select_cimd_token_endpoint_auth_method( $document );
 		$existing = $this->get_client( $storage_id );
-		$values = array( 'client_name' => sanitize_text_field( $document['client_name'] ), 'client_uri' => $client_id, 'redirect_uris' => wp_json_encode( $document['redirect_uris'] ), 'token_endpoint_auth_method' => 'none', 'scope' => 'mcp' );
+		$values = array( 'client_name' => sanitize_text_field( $document['client_name'] ), 'client_uri' => $client_id, 'redirect_uris' => wp_json_encode( $document['redirect_uris'] ), 'token_endpoint_auth_method' => $auth_method, 'scope' => 'mcp' );
 		if ( $existing ) {
 			$saved = $wpdb->update( $wpdb->prefix . 'sflmcp_oauth_clients', $values, array( 'client_id' => $storage_id ) );
 		} else {
@@ -322,7 +390,11 @@ class StifliFlexMcp_OAuth_Storage {
 			}
 		}
 		if ( false === $saved ) {
+			$this->log_cimd_event( 'database_error', $client_id );
 			return null;
+		}
+		if ( ! $existing ) {
+			$this->log_cimd_event( 'registered', $client_id, 'auth_method_' . $auth_method );
 		}
 		$values['client_id'] = $client_id;
 		$values['client_secret_hash'] = null;

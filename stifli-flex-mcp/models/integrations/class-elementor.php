@@ -458,6 +458,7 @@ class StifliFlexMcp_Elementor {
         $counter = array( 'count' => 0 );
         $updated = self::walk_widgets_text( $tree, $find, $replace, $case_insensitive, $counter );
         if ( $has_expected_count && $counter['count'] !== $expected_count ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Numeric counts in an exception returned as JSON by dispatch.
             throw new Exception( 'Expected ' . $expected_count . ' text replacements but found ' . $counter['count'] . '; no changes were saved.' );
         }
 
@@ -494,6 +495,7 @@ class StifliFlexMcp_Elementor {
         $new_url = StifliFlexMcpUtils::prepareStrictWriteUrl( self::array_value( $args, 'new_url', '' ), 'new_url' );
         if ( is_wp_error( $old_url ) || is_wp_error( $new_url ) ) {
             $error = is_wp_error( $old_url ) ? $old_url : $new_url;
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
             throw new Exception( $error->get_error_message() );
         }
         $old_id = self::sanitize_positive_int( self::array_value( $args, 'old_id', 0 ) );
@@ -529,6 +531,7 @@ class StifliFlexMcp_Elementor {
         $new_url = StifliFlexMcpUtils::prepareStrictWriteUrl( self::array_value( $args, 'new_url', '' ), 'new_url' );
         if ( is_wp_error( $old_url ) || is_wp_error( $new_url ) ) {
             $error = is_wp_error( $old_url ) ? $old_url : $new_url;
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
             throw new Exception( $error->get_error_message() );
         }
         $dry_run = self::is_truthy( self::array_value( $args, 'dry_run', false ) );
@@ -1685,6 +1688,7 @@ class StifliFlexMcp_Elementor {
         }
         $result = wp_update_post( array( 'ID' => $post_id, 'post_content' => wp_slash( $content ) ), true );
         if ( is_wp_error( $result ) ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Dispatch catches this message and returns JSON, not HTML.
             throw new Exception( $result->get_error_message() );
         }
     }

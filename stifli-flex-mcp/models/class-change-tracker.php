@@ -91,6 +91,7 @@ class StifliFlexMcp_ChangeTracker {
 		// --- Post Meta ---
 		'wp_update_post_meta'       => array( 'update', 'post_meta', 'post_id' ),
 		'wp_delete_post_meta'       => array( 'delete', 'post_meta', 'post_id' ),
+		'wc_update_product_meta'    => array( 'update', 'post_meta', 'product_id' ),
 		'wp_rm_update_post_seo'     => array( 'update', 'post', 'post_id' ),
 		'yoast_set_meta'            => array( 'update', 'post', 'post_id' ),
 		'acf_update_field'          => array( 'update', 'post', 'post_id' ),
@@ -414,7 +415,7 @@ class StifliFlexMcp_ChangeTracker {
 	 * @param int $changelog_id Row id in wp_sflmcp_changelog.
 	 * @return array array( 'success' => bool, 'message' => string )
 	 */
-	public function rollback( $changelog_id ) {
+	public function rollback( $changelog_id, $force = false ) {
 		global $wpdb;
 		$row = $wpdb->get_row(
 			$wpdb->prepare( "SELECT * FROM `{$this->table}` WHERE id = %d", $changelog_id ),
@@ -427,6 +428,10 @@ class StifliFlexMcp_ChangeTracker {
 			return array( 'success' => false, 'message' => 'Already rolled back.' );
 		}
 
+		$guard = $this->checkReplayConflict( $row, false, $force );
+		if ( null !== $guard ) {
+			return $guard;
+		}
 		$result = $this->executeRollback( $row );
 		if ( $result['success'] ) {
 			$wpdb->update(
@@ -446,7 +451,7 @@ class StifliFlexMcp_ChangeTracker {
 	 * @param int $changelog_id Row id.
 	 * @return array
 	 */
-	public function redo( $changelog_id ) {
+	public function redo( $changelog_id, $force = false ) {
 		global $wpdb;
 		$row = $wpdb->get_row(
 			$wpdb->prepare( "SELECT * FROM `{$this->table}` WHERE id = %d", $changelog_id ),
@@ -459,6 +464,10 @@ class StifliFlexMcp_ChangeTracker {
 			return array( 'success' => false, 'message' => 'Entry has not been rolled back.' );
 		}
 
+		$guard = $this->checkReplayConflict( $row, true, $force );
+		if ( null !== $guard ) {
+			return $guard;
+		}
 		$result = $this->executeRedo( $row );
 		if ( $result['success'] ) {
 			$wpdb->update(
@@ -730,10 +739,12 @@ class StifliFlexMcp_ChangeTracker {
 			case 'post_meta':
 				if ( $id ) {
 					$meta_key = isset( $args['meta_key'] ) ? $args['meta_key'] : null;
-					if ( $meta_key ) {
+					if ( null !== $meta_key && '' !== $meta_key ) {
 						$snap['before_state'] = array(
 							'meta_key'   => $meta_key,
 							'meta_value' => get_post_meta( (int) $id, $meta_key, true ),
+							'meta_exists' => metadata_exists( 'post', (int) $id, $meta_key ),
+							'meta_values' => get_post_meta( (int) $id, $meta_key, false ),
 						);
 						$snap['object_subtype'] = $meta_key;
 					}
@@ -948,8 +959,13 @@ class StifliFlexMcp_ChangeTracker {
 
 			case 'post_meta':
 				$mk = isset( $args['meta_key'] ) ? $args['meta_key'] : null;
-				if ( $mk ) {
-					return array( 'meta_key' => $mk, 'meta_value' => get_post_meta( (int) $object_id, $mk, true ) );
+				if ( null !== $mk && '' !== $mk ) {
+					return array(
+						'meta_key' => $mk,
+						'meta_value' => get_post_meta( (int) $object_id, $mk, true ),
+						'meta_exists' => metadata_exists( 'post', (int) $object_id, $mk ),
+						'meta_values' => get_post_meta( (int) $object_id, $mk, false ),
+					);
 				}
 				break;
 
@@ -1289,11 +1305,7 @@ class StifliFlexMcp_ChangeTracker {
 				return array( 'success' => true, 'message' => "Restored theme Additional CSS for stylesheet '{$stylesheet}'." );
 
 			case 'post_meta':
-				if ( isset( $before['meta_key'] ) ) {
-					update_post_meta( (int) $obj_id, $before['meta_key'], $before['meta_value'] );
-					return array( 'success' => true, 'message' => "Restored post meta '{$before['meta_key']}' for post #{$obj_id}." );
-				}
-				return array( 'success' => false, 'message' => 'Missing meta_key.' );
+				return $this->restorePostMetaState( $obj_id, $before );
 
 			case 'media':
 				$data = $before;
@@ -1630,6 +1642,9 @@ class StifliFlexMcp_ChangeTracker {
 
 				return array( 'success' => true, 'message' => "Re-applied theme Additional CSS for stylesheet '{$stylesheet}'." );
 
+			case 'post_meta':
+				return $this->restorePostMetaState( $obj_id, $state );
+
 			case 'product':
 			case 'product_stock':
 				if ( function_exists( 'wc_get_product' ) ) {
@@ -1657,6 +1672,84 @@ class StifliFlexMcp_ChangeTracker {
 	/* ------------------------------------------------------------------ */
 	/*  HELPERS                                                           */
 	/* ------------------------------------------------------------------ */
+
+	/** Guard exact-state update replays; never expose stored secrets in conflicts. */
+	private function checkReplayConflict( $row, $redo, $force ) {
+		if ( true === $force ) {
+			return current_user_can( 'manage_options' ) ? null : array( 'success' => false, 'code' => 'permission_denied', 'message' => 'Only administrators may force a replay.' );
+		}
+		if ( 'update' !== $row['operation_type'] || ! in_array( $row['object_type'], array( 'post_meta', 'option', 'theme_css' ), true ) ) {
+			return null;
+		}
+		$expected = json_decode( (string) ( $redo ? $row['before_state'] : $row['after_state'] ), true );
+		$args = json_decode( (string) $row['args_json'], true );
+		$args = is_array( $args ) ? $args : array();
+		if ( is_array( $expected ) && isset( $expected['meta_key'] ) ) {
+			$args['meta_key'] = $expected['meta_key'];
+		}
+		$current = $this->captureAfterState( $row, $row['object_id'], $args );
+		$required_fields = array(
+			'post_meta' => array( 'meta_key', 'meta_value' ),
+			'option' => array( 'option_name', 'option_value' ),
+			'theme_css' => array( 'stylesheet', 'css' ),
+		);
+		$complete = is_array( $expected ) && ! array_diff( $required_fields[ $row['object_type'] ], array_keys( $expected ) );
+		if ( $complete && is_array( $current ) ) {
+			// Older snapshots lack existence/multi-row fields; compare their known fields.
+			$comparable = array_intersect_key( $current, $expected );
+			$ambiguous = 'post_meta' === $row['object_type'] && ! isset( $expected['meta_values'] ) && count( $current['meta_values'] ?? array() ) > 1;
+			if ( ! $ambiguous && $this->statesMatch( $expected, $comparable ) ) {
+				return null;
+			}
+		}
+		return array(
+			'success' => false,
+			'code' => 'state_conflict',
+			'message' => 'The current state differs from the recorded snapshot, or the snapshot is incomplete. No changes made. Review the latest value before explicitly retrying with force=true.',
+		);
+	}
+
+	private function statesMatch( $left, $right ) {
+		$left_json = wp_json_encode( $left );
+		$right_json = wp_json_encode( $right );
+		if ( false === $left_json || false === $right_json ) { return false; }
+		$normalize = function( $value ) use ( &$normalize ) {
+			if ( is_array( $value ) ) {
+				ksort( $value );
+				foreach ( $value as $key => $child ) { $value[ $key ] = $normalize( $child ); }
+			}
+			return $value;
+		};
+		return $normalize( json_decode( $left_json, true ) ) === $normalize( json_decode( $right_json, true ) );
+	}
+
+	private function restorePostMetaState( $post_id, $state ) {
+		if ( ! isset( $state['meta_key'] ) || '' === $state['meta_key'] ) {
+			return array( 'success' => false, 'message' => 'Missing meta_key.' );
+		}
+		$key = $state['meta_key'];
+		$exists = ! isset( $state['meta_exists'] ) || $state['meta_exists'];
+		$values = isset( $state['meta_values'] ) ? $state['meta_values'] : array( $state['meta_value'] ?? '' );
+		if ( ! is_array( $values ) || ( $exists && empty( $values ) ) ) {
+			return array( 'success' => false, 'message' => 'Incomplete metadata snapshot; nothing changed.' );
+		}
+		if ( ! $exists ) {
+			delete_post_meta( (int) $post_id, $key );
+			$ok = ! metadata_exists( 'post', (int) $post_id, $key );
+		} else {
+			if ( count( $values ) <= 1 && count( get_post_meta( (int) $post_id, $key, false ) ) <= 1 ) {
+				update_post_meta( (int) $post_id, $key, wp_slash( $values[0] ?? '' ) );
+			} else {
+				delete_post_meta( (int) $post_id, $key );
+				foreach ( $values as $value ) { add_post_meta( (int) $post_id, $key, wp_slash( $value ) ); }
+			}
+			$ok = metadata_exists( 'post', (int) $post_id, $key ) && $this->statesMatch( $values, get_post_meta( (int) $post_id, $key, false ) );
+		}
+		if ( $ok && function_exists( 'wc_delete_product_transients' ) && in_array( get_post_type( (int) $post_id ), array( 'product', 'product_variation' ), true ) ) {
+			wc_delete_product_transients( (int) $post_id );
+		}
+		return array( 'success' => $ok, 'message' => $ok ? 'Post metadata restored and verified.' : 'Post metadata could not be fully restored. Check the current value before retrying.' );
+	}
 
 	/** Determine if a tool name looks like it mutates. */
 	private function isLikelyMutating( $tool ) {

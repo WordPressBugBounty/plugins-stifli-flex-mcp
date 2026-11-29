@@ -1,4 +1,42 @@
 == Changelog ==
+= 3.6.10 =
+* Compatibility: Page queries now respect WordPress query filters, including third-party visibility rules, with real database regression coverage.
+* Fix: Imported Ability metadata no longer initializes the native registry before WordPress init.
+* Maintenance: Added missing translator context and documented JSON-only exception handling and prepared database writes for Plugin Check.
+
+= 3.6.9 =
+* Security: Disabled tools and profile exclusions are now enforced before execution or task scheduling. Disabling an imported Ability also invalidates cached definitions.
+* Performance: Disabled integration and SEO add-ons do not load their PHP modules during tool discovery or rejected calls. Bootstrap checks no longer trigger translations before init.
+* Testing: Added real WordPress 7.2 RC3 integration coverage for OAuth, permissions, native Abilities, previews, pagination, WooCommerce metadata, undo/redo, image uploads and admin screens.
+
+= 3.6.8 =
+* Reliability: Tightened undo/redo validation for empty or partial snapshots and rejected invalid timezone offsets in incremental queries.
+* Testing: Added a repeatable local regression runner covering OAuth, metadata, content queries, preview revocation, conflict-safe recovery, MCP, uploads, release consistency, PHP syntax and line endings. Optional schema checks cover all supported MCP versions.
+
+= 3.6.7 =
+* MCP: Added four user-selected task prompts for weekly checks, bounded content audits, launch checklists and security reviews, with prompts/get on all supported transports and protocol versions.
+* Performance and safety: Prompt templates load on demand, perform no site operations, validate bounded arguments and respect disabled add-ons. Added offline regression coverage and cross-version protocol schema checks.
+
+= 3.6.6 =
+* Recovery: Metadata, option and theme CSS undo/redo now stop on later edits or incomplete snapshots. Administrators can explicitly force a reviewed replay; session rollback uses the same protection.
+* Metadata: Snapshots preserve key existence and multiple values, restore backslashes exactly, verify saved values and refresh WooCommerce caches.
+
+= 3.6.5 =
+* Previews: Added wp_revoke_preview_links to invalidate all existing links for a post, including links issued before this update. Revocations cannot be reversed by content rollback.
+* Security: Preview creation checks object permissions and viewable post types; new links stop working if their issuer loses editing access. Added storage checks, no-referrer headers and cache protection. The new tool is not enabled automatically on upgrade.
+
+= 3.6.4 =
+* Content: Post and page lists now support validated UTC last-modified date ranges, deterministic sorting and modification timestamps for incremental audits.
+* Performance: Capped both lists at 100 items per request and added opt-in page totals/has_more while preserving legacy text lists and zero-offset pagination.
+
+= 3.6.3 =
+* WooCommerce: Added scoped product metadata reads and updates with per-product permissions, secret redaction, 16 KiB limits, exact JSON storage and undo/redo. New tools are not enabled automatically on upgrade.
+* Recovery: Undo removes newly created metadata keys, preserves existing empty values and keeps backslashes intact.
+
+= 3.6.2 =
+* OAuth: Fixed ChatGPT CIMD compatibility by selecting a supported public-client authentication method from the client's metadata list while retaining PKCE and redirect validation.
+* Diagnostics: Added safe CIMD/DCR failure details and clearer authorization errors without logging credentials.
+
 = 3.6.1 =
 * MCP: Added standard read-only, destructive, idempotent and open-world annotations to discovered tools, with reviewed classifications for built-in tools and integrations. WordPress Abilities use their declared metadata; unknown or invalid classifications default conservatively. Authorization and capability checks are unchanged.
 * Media: `wp_upload_image` now accepts ChatGPT conversation image attachments directly through `openai/fileParams`, while preserving the existing base64 input.

@@ -3,7 +3,7 @@
 Plugin Name: Flex MCP - Connect ChatGPT, Claude and AI agents with MCP, Undo, Abilities and Tools.
 Plugin URI: https://github.com/estebanstifli/stifli-flex-mcp
 Description: Connect ChatGPT, Claude, Gemini, and other AI agents to WordPress through MCP with OAuth 2.1, Undo, Abilities, and 125+ tools for WordPress, WooCommerce, SEO, media, and plugin integrations.
-Version: 3.6.1
+Version: 3.6.10
 Author: estebandestifli
 Requires PHP: 7.4
 License: GPL v2 or later
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'SFLMCP_VERSION' ) ) {
-	define( 'SFLMCP_VERSION', '3.6.1' );
+	define( 'SFLMCP_VERSION', '3.6.10' );
 }
 
 // define debug constant 
@@ -381,6 +381,7 @@ function stifli_flex_mcp_upsert_tool_row( $tool, $now ) {
 		$now
 	);
 
+	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Query prepared immediately above; table uses the WordPress-controlled prefix.
 	return false !== $wpdb->query( $query );
 }
 
@@ -1038,6 +1039,7 @@ function stifli_flex_mcp_seed_initial_tools() {
 		array('wp_set_featured_image', 'Set or remove the featured image (post thumbnail) of a post.', 'WordPress - Posts', 1),
 		array('wp_publish_and_promote', 'Publish a draft and add it to a navigation menu atomically.', 'WordPress - Posts', 1),
 		array('wp_create_preview_link', 'Create a temporary shareable preview link for a non-public post.', 'WordPress - Posts', 1),
+		array('wp_revoke_preview_links', 'Revoke all previously issued preview links for an editable post.', 'WordPress - Posts', 0),
 		
 		// Pages
 		array('wp_get_pages', 'List pages with filters (post_status, search, limit, offset, orderby, order).', 'WordPress - Pages', 1),
@@ -1207,6 +1209,8 @@ function stifli_flex_mcp_seed_initial_tools() {
 	// WooCommerce tools (available even if WooCommerce is not installed)
 	// WooCommerce Products
 	$tools[] = array('wc_get_products', 'List WooCommerce products with filters.', 'WooCommerce - Products', 1);
+	$tools[] = array('wc_get_product_meta', 'Read one product metadata key with secret redaction.', 'WooCommerce - Products', 0);
+	$tools[] = array('wc_update_product_meta', 'Update one writable product metadata key with rollback support.', 'WooCommerce - Products', 0);
 	$tools[] = array('wc_create_product', 'Create a new WooCommerce product.', 'WooCommerce - Products', 1);
 	$tools[] = array('wc_update_product', 'Update a WooCommerce product by ID.', 'WooCommerce - Products', 1);
 	$tools[] = array('wc_delete_product', 'Delete a WooCommerce product by ID.', 'WooCommerce - Products', 1);
@@ -2723,7 +2727,7 @@ function stifli_flex_mcp_seed_system_profiles() {
 				'mcp_ping',
 				// Posts (6)
 				'wp_get_posts', 'wp_get_post', 'wp_create_post', 'wp_update_post', 'wp_delete_post', 'wp_set_featured_image',
-				'wp_publish_and_promote', 'wp_create_preview_link',
+				'wp_publish_and_promote', 'wp_create_preview_link', 'wp_revoke_preview_links',
 				'wp_verify_rendered_page',
 				// Pages (4)
 				'wp_get_pages', 'wp_create_page', 'wp_update_page', 'wp_delete_page',
@@ -2775,7 +2779,7 @@ function stifli_flex_mcp_seed_system_profiles() {
 			'description' => 'Read-only WooCommerce tools for products, orders, customers, and coupons',
 			'tools' => array(
 				'mcp_ping',
-				'wc_get_products', 'wc_get_product_variations', 'wc_get_variation', 'wc_get_product_categories', 'wc_get_product_tags', 'wc_get_product_reviews',
+				'wc_get_products', 'wc_get_product_meta', 'wc_get_product_variations', 'wc_get_variation', 'wc_get_product_categories', 'wc_get_product_tags', 'wc_get_product_reviews',
 				'wc_get_product_attributes', 'wc_get_attribute_terms',
 				'wc_get_orders', 'wc_get_order', 'wc_get_order_notes',
 				// Removed for WordPress.org compliance: wc_get_customers
@@ -2791,7 +2795,7 @@ function stifli_flex_mcp_seed_system_profiles() {
 			'tools' => array(
 				'mcp_ping',
 				// Products & Stock
-				'wc_get_products', 'wc_create_product', 'wc_update_product', 'wc_delete_product', 'wc_batch_update_products',
+				'wc_get_products', 'wc_get_product_meta', 'wc_create_product', 'wc_update_product', 'wc_update_product_meta', 'wc_delete_product', 'wc_batch_update_products',
 				'wc_bulk_assign_product_categories', 'wc_bulk_delete_products',
 				'wc_update_stock', 'wc_get_low_stock_products', 'wc_set_stock_status',
 				'wc_get_product_variations', 'wc_get_variation', 'wc_create_product_variation', 'wc_update_product_variation', 'wc_delete_product_variation', 'wc_batch_update_variations',
@@ -2814,8 +2818,8 @@ function stifli_flex_mcp_seed_system_profiles() {
 			'description' => 'All WooCommerce tools (products, orders, tax, shipping, webhooks)',
 			'tools' => array(
 				'mcp_ping',
-				// All WooCommerce tools (65 total)
-				'wc_get_products', 'wc_create_product', 'wc_update_product', 'wc_delete_product', 'wc_batch_update_products',
+				// All WooCommerce tools.
+				'wc_get_products', 'wc_get_product_meta', 'wc_create_product', 'wc_update_product', 'wc_update_product_meta', 'wc_delete_product', 'wc_batch_update_products',
 				'wc_bulk_assign_product_categories', 'wc_bulk_delete_products',
 				'wc_get_product_variations', 'wc_get_variation', 'wc_create_product_variation', 'wc_update_product_variation', 'wc_delete_product_variation', 'wc_batch_update_variations',
 				'wc_get_product_attributes', 'wc_get_attribute_terms', 'wc_create_product_attribute', 'wc_set_product_attributes',
@@ -4112,7 +4116,7 @@ function stifli_flex_mcp_abilities_available() {
  * @return array
  */
 function stifli_flex_mcp_get_abilities_safe() {
-	if ( ! stifli_flex_mcp_abilities_available() ) {
+	if ( ! stifli_flex_mcp_abilities_available() || ! did_action( 'init' ) ) {
 		return array();
 	}
 
@@ -4132,7 +4136,7 @@ function stifli_flex_mcp_get_abilities_safe() {
  * @return mixed|null
  */
 function stifli_flex_mcp_get_ability_safe( $ability_name ) {
-	if ( ! stifli_flex_mcp_abilities_available() ) {
+	if ( ! stifli_flex_mcp_abilities_available() || ! did_action( 'init' ) ) {
 		return null;
 	}
 

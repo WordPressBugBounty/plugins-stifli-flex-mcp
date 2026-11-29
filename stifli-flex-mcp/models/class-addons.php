@@ -16,39 +16,40 @@ class StifliFlexMcp_Addons {
 	/**
 	 * Return every product layer exposed to administrators.
 	 *
+	 * @param bool $with_labels Include translated UI labels; false during bootstrap.
 	 * @return array<string,array<string,mixed>>
 	 */
-	public static function get_registry() {
+	public static function get_registry( $with_labels = true ) {
 		return array(
 			'mcp_server' => array(
-				'label'       => __( 'MCP Server', 'stifli-flex-mcp' ),
-				'description' => __( 'Core MCP endpoints, Multimedia tools, and Logs & Roll Back.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'MCP Server', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'Core MCP endpoints, Multimedia tools, and Logs & Roll Back.', 'stifli-flex-mcp' ) : '',
 				'required'    => true,
 			),
 			'ai_chat' => array(
-				'label'       => __( 'AI Chat Agent', 'stifli-flex-mcp' ),
-				'description' => __( 'Chat with AI providers and run site tools from WordPress admin.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'AI Chat Agent', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'Chat with AI providers and run site tools from WordPress admin.', 'stifli-flex-mcp' ) : '',
 				'required'    => false,
 			),
 			'copilot' => array(
-				'label'       => __( 'AI Copilot', 'stifli-flex-mcp' ),
-				'description' => __( 'Contextual assistant shown across WordPress admin screens.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'AI Copilot', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'Contextual assistant shown across WordPress admin screens.', 'stifli-flex-mcp' ) : '',
 				'required'    => false,
 				'requires'    => array( 'ai_chat' ),
 			),
 			'automations' => array(
-				'label'       => __( 'Automations', 'stifli-flex-mcp' ),
-				'description' => __( 'Scheduled AI tasks and event-triggered workflows.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'Automations', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'Scheduled AI tasks and event-triggered workflows.', 'stifli-flex-mcp' ) : '',
 				'required'    => false,
 			),
 			'seo' => array(
-				'label'       => __( 'SEO', 'stifli-flex-mcp' ),
-				'description' => __( 'SEO administration and Google Search Console integration.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'SEO', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'SEO administration and Google Search Console integration.', 'stifli-flex-mcp' ) : '',
 				'required'    => false,
 			),
 			'plugin_integrations' => array(
-				'label'       => __( 'Plugin Integrations', 'stifli-flex-mcp' ),
-				'description' => __( 'Discover and expose tools provided by compatible WordPress plugins.', 'stifli-flex-mcp' ),
+				'label'       => $with_labels ? __( 'Plugin Integrations', 'stifli-flex-mcp' ) : '',
+				'description' => $with_labels ? __( 'Discover and expose tools provided by compatible WordPress plugins.', 'stifli-flex-mcp' ) : '',
 				'required'    => false,
 			),
 		);
@@ -82,7 +83,7 @@ class StifliFlexMcp_Addons {
 	 * @return bool
 	 */
 	public static function is_enabled( $addon_id ) {
-		$registry = self::get_registry();
+		$registry = self::get_registry( false );
 		if ( isset( $registry[ $addon_id ]['required'] ) && $registry[ $addon_id ]['required'] ) {
 			return true;
 		}
@@ -278,7 +279,7 @@ class StifliFlexMcp_Addons {
 	 */
 	private static function get_optional_registry() {
 		return array_filter(
-			self::get_registry(),
+			self::get_registry( false ),
 			static function( $addon ) {
 				return empty( $addon['required'] );
 			}
