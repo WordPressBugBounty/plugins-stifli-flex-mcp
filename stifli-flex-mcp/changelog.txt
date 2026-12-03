@@ -1,4 +1,7 @@
 == Changelog ==
+= 3.7.0 =
+* OAuth: Loopback redirect URIs (127.0.0.1, localhost, [::1]) now match on any port, as required by RFC 8252 section 7.3. Native clients such as the ChatGPT desktop app (Codex) can sign in with the ephemeral port they choose on each login. Scheme, host, path and query must still match a registered URI.
+
 = 3.6.10 =
 * Compatibility: Page queries now respect WordPress query filters, including third-party visibility rules, with real database regression coverage.
 * Fix: Imported Ability metadata no longer initializes the native registry before WordPress init.

@@ -5,7 +5,7 @@ Donate link: https://github.com/estebanstifli/stifli-flex-mcp
 Tags:  mcp, abilities, chatgpt, claude, gemini
 Requires at least: 5.9
 Tested up to: 7.2
-Stable tag: 3.6.10
+Stable tag: 3.7.0
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -283,22 +283,7 @@ When using the MCP server with external AI clients (ChatGPT, Claude Desktop, Lib
 When you call `wp_upload_media` with a URL or conversation file, or `wp_upload_image` with a conversation file, WordPress downloads it from the supplied HTTPS address and up to three validated redirects. Those hosts receive your server's download request, including any signed parameters in the URL, but no WordPress cookies or OAuth tokens. The file is saved in your Media Library and may become publicly accessible. Base64 uploads do not require an external download.
 
 == Changelog ==
-= 3.6.10 =
-* Compatibility: Page queries now respect WordPress query filters, including third-party visibility rules, with real database regression coverage.
-* Fix: Imported Ability metadata no longer initializes the native registry before WordPress init.
-* Maintenance: Added missing translator context and documented JSON-only exception handling and prepared database writes for Plugin Check.
-* Includes the 3.6.9 execution safeguards, optional add-on isolation and WordPress 7.2 RC3 integration tests.
-
-= 3.6.0 =
-* Identity: Recent MCP versions include the configured site URL, description and a domain/path display title without renaming the server or tools; older identity formats are preserved.
-* Fix: Plugin-setting reads preserve empty strings and null values in sensitive fields while continuing to hide configured secrets and sensitive containers.
-* MCP: Added 2026-07-28 stateless discovery, request metadata/header validation, result types, private cache hints and protocol-specific HTTP errors while retaining legacy 2025 clients and SSE.
-* Tasks: Added the negotiated Tasks extension adapter with flat task handles, result polling, cancellation and owner isolation over the existing media worker.
-* OAuth: Added RFC 9207 issuer responses, REST discovery alternatives, public-PKCE CIMD, optional approval for new clients and an Authorization-header diagnostic.
-* Security: Added identity-aware rate limits with Retry-After, explicit trusted-proxy handling, and removal of Authorization fragments from authentication logs.
-* Safety: Added dry-run previews and optimistic state checks for option/settings updates, plus public HTML verification after edits.
-* Profiles: Added the optional Compact Site editorial profile without changing existing active profiles or enabling the new tool on upgrades.
-* Diagnostics: Added opt-in, bounded local protocol statistics with 30-day retention and manual deletion.
-* Developer: Added isolated PHP regressions and validation of emitted responses against official MCP and Tasks JSON schemas. Live WordPress/client interoperability remains a deployment check.
+= 3.7.0 =
+* OAuth: Loopback redirect URIs (127.0.0.1, localhost, [::1]) now match on any port, as required by RFC 8252 section 7.3. Native clients such as the ChatGPT desktop app (Codex) can sign in with the ephemeral port they choose on each login. Scheme, host, path and query must still match a registered URI.
 
 [View the complete changelog](https://plugins.svn.wordpress.org/stifli-flex-mcp/trunk/changelog.txt).

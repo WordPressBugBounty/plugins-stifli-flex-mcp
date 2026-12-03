@@ -413,7 +413,45 @@ class StifliFlexMcp_OAuth_Storage {
 		if ( ! is_array( $registered ) ) {
 			return false;
 		}
-		return in_array( $redirect_uri, $registered, true );
+		if ( in_array( $redirect_uri, $registered, true ) ) {
+			return true;
+		}
+
+		// RFC 8252 section 7.3: native apps bind an ephemeral port on the loopback
+		// interface, so the port is ignored when everything else matches.
+		$requested = self::loopback_redirect_parts( $redirect_uri );
+		if ( null === $requested ) {
+			return false;
+		}
+		foreach ( $registered as $candidate ) {
+			if ( is_string( $candidate ) && self::loopback_redirect_parts( $candidate ) === $requested ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Split an http loopback redirect URI into its port-independent parts.
+	 *
+	 * @param string $uri Redirect URI.
+	 * @return array|null Comparable parts, or null when the URI is not an http loopback URI.
+	 */
+	private static function loopback_redirect_parts( $uri ) {
+		if ( ! is_string( $uri ) || preg_match( '/[\x00-\x20\x7f\\\\]/', $uri ) ) {
+			return null;
+		}
+		$parts = wp_parse_url( $uri );
+		if ( ! is_array( $parts ) || 'http' !== strtolower( self::value( $parts, 'scheme', '' ) )
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
+			return null;
+		}
+		$host = strtolower( self::value( $parts, 'host', '' ) );
+		if ( ! in_array( $host, array( 'localhost', '127.0.0.1', '[::1]' ), true ) ) {
+			return null;
+		}
+		$path = self::value( $parts, 'path', '' );
+		return array( $host, '' === $path ? '/' : $path, self::value( $parts, 'query', '' ) );
 	}
 
 	/**

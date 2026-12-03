@@ -3,7 +3,7 @@
 Plugin Name: Flex MCP - Connect ChatGPT, Claude and AI agents with MCP, Undo, Abilities and Tools.
 Plugin URI: https://github.com/estebanstifli/stifli-flex-mcp
 Description: Connect ChatGPT, Claude, Gemini, and other AI agents to WordPress through MCP with OAuth 2.1, Undo, Abilities, and 125+ tools for WordPress, WooCommerce, SEO, media, and plugin integrations.
-Version: 3.6.10
+Version: 3.7.0
 Author: estebandestifli
 Requires PHP: 7.4
 License: GPL v2 or later
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'SFLMCP_VERSION' ) ) {
-	define( 'SFLMCP_VERSION', '3.6.10' );
+	define( 'SFLMCP_VERSION', '3.7.0' );
 }
 
 // define debug constant 
